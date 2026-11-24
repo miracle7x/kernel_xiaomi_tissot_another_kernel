@@ -105,9 +105,7 @@ jobs:
           # KernelSU config (hapus blok ini kalau step KernelSU dihapus)
           cat >> out/.config <<'EOF'
           CONFIG_KSU=y
-          CONFIG_KPROBES=y
-          CONFIG_HAVE_KPROBES=y
-          CONFIG_KPROBE_EVENTS=y
+          CONFIG_AUDIT=y
           CONFIG_NOMOUNT=y
           EOF
           make O=out ARCH=arm64 olddefconfig
