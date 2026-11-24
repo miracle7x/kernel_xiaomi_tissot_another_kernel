@@ -1,0 +1,215 @@
+name: Build Kernel
+
+on:
+  push:
+    branches:
+      - NON-perf
+  pull_request:
+    branches:
+      - NON-perf
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  build:
+    name: Build - tissot
+    runs-on: ubuntu-22.04
+    outputs:
+      build_time: ${{ steps.time.outputs.build_time }}
+      artifact_name: ${{ steps.package.outputs.artifact_name }}
+
+    steps:
+      - name: 🕒 Generate Build Time
+        id: time
+        run: echo "build_time=$(TZ=Asia/Jakarta date +'%d%m%Y-%H%M')" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Clone AnyKernel3
+        run: |
+          git clone --depth=1 -b tissot https://github.com/miracle7x/AnyKernel3.git anykernel
+          rm -rf anykernel/.git
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -y -qq
+          sudo apt-get install -y --no-install-recommends \
+            git zip unzip curl wget make bc bison flex file rsync ccache \
+            libssl-dev libelf-dev libfl-dev libncurses-dev \
+            python3 build-essential device-tree-compiler
+
+      - name: Clone Proton Clang
+        run: |
+          git clone --depth=1 https://github.com/kdrag0n/proton-clang $HOME/clang
+          echo "$HOME/clang/bin" >> $GITHUB_PATH
+
+      - name: Device codename and kernel version
+        run: |
+          DEVICE_CODENAME=tissot
+          KERNEL_VERSION=$(make kernelversion)
+
+          echo "Device Codename: $DEVICE_CODENAME"
+          echo "Kernel Version: $KERNEL_VERSION"
+
+          echo "DEVICE_CODENAME=$DEVICE_CODENAME" >> $GITHUB_ENV
+          echo "KERNEL_VERSION=$KERNEL_VERSION" >> $GITHUB_ENV
+
+      - name: Remove hardcoded build user/host
+        working-directory: ${{ env.KERNEL_NAME }}
+        run: |
+          echo "== Sebelum =="
+          grep -rnE "KBUILD_BUILD_(USER|HOST)|LINUX_COMPILE_(BY|HOST)=" \
+            Makefile arch/*/Makefile scripts/mkcompile_h 2>/dev/null || true
+
+          # 1. Hapus override KBUILD_BUILD_USER/HOST di Makefile utama & arch
+          for f in Makefile arch/*/Makefile; do
+            [ -f "$f" ] || continue
+            sed -i -E '/^[[:space:]]*(override[[:space:]]+)?(export[[:space:]]+)?KBUILD_BUILD_(USER|HOST)[[:space:]]*[:?+]?=/d' "$f"
+          done
+
+          # 2. Ganti nilai literal di scripts/mkcompile_h dengan env var
+          #    (baris bawaan yang memakai $ atau ( tidak tersentuh)
+          f=scripts/mkcompile_h
+          if [ -f "$f" ]; then
+            sed -i -E 's|^([[:space:]]*)LINUX_COMPILE_BY=[^$(`]+$|\1LINUX_COMPILE_BY="$KBUILD_BUILD_USER"|' "$f"
+            sed -i -E 's|^([[:space:]]*)LINUX_COMPILE_HOST=[^$(`]+$|\1LINUX_COMPILE_HOST="$KBUILD_BUILD_HOST"|' "$f"
+          fi
+          
+      - name: Setup KernelSU
+        run: |
+          curl -LSs "https://raw.githubusercontent.com/manipvlator/KernelSU/refs/heads/main/kernel/setup.sh" | bash -s main
+          curl -LSs "https://raw.githubusercontent.com/maxsteeel/nomount/refs/heads/dev/kernel/setup.sh" | bash -s master
+
+      - name: Enable ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          max-size: 7G
+
+      - name: Build
+        run: |
+          export ARCH=arm64
+          export SUBARCH=arm64
+          export KBUILD_COMPILER_STRING=$(clang --version | head -n 1)
+          export CCACHE_EXEC=$(which ccache)
+          export KBUILD_BUILD_USER="cappuccino"
+          export KBUILD_BUILD_HOST="build"
+
+          make O=out ARCH=arm64 tissot_defconfig
+
+          # KernelSU config (hapus blok ini kalau step KernelSU dihapus)
+          cat >> out/.config <<'EOF'
+          CONFIG_KSU=y
+          CONFIG_KSU_TAMPER_SYSCALL_TABLE=y
+          CONFIG_NOMOUNT=y
+          EOF
+          make O=out ARCH=arm64 olddefconfig
+
+          # cek hasil akhir config KernelSU
+          grep -E "CONFIG_KSU" out/.config || true
+
+          make -j$(nproc --all) O=out \
+            ARCH=arm64 \
+            CC="ccache clang" \
+            LD=ld.lld \
+            AR=llvm-ar \
+            NM=llvm-nm \
+            OBJCOPY=llvm-objcopy \
+            OBJDUMP=llvm-objdump \
+            STRIP=llvm-strip \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi-
+
+      - name: Package
+        id: package
+        env:
+          BUILD_TIME: ${{ steps.time.outputs.build_time }}
+        run: |
+          # nama artifact = nama file zip (tanpa .zip), jadi sama dengan file di Telegram
+          ARTIFACT_NAME="nontreble-ksu-${DEVICE_CODENAME}-${KERNEL_VERSION}-${BUILD_TIME}"
+          ZIP_NAME="${ARTIFACT_NAME}.zip"
+
+          cp out/arch/arm64/boot/Image.gz-dtb anykernel/
+
+          cd anykernel && zip -r9 "$ZIP_NAME" ./* -x '.git*' README.md
+          mv "$ZIP_NAME" ../
+
+          echo "ZIP_NAME=$ZIP_NAME" >> $GITHUB_ENV
+          echo "artifact_name=$ARTIFACT_NAME" >> $GITHUB_OUTPUT
+
+      - name: Upload Kernel
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.artifact_name }}
+          path: ${{ env.ZIP_NAME }}
+
+  final:
+    name: Final
+    runs-on: ubuntu-latest
+    needs: build
+    if: always()
+    env:
+      TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+      TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+      BUILD_TIME: ${{ needs.build.outputs.build_time }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: 📥 Download Kernel Artifact
+        if: needs.build.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.artifact_name }}
+          path: kernel-zip
+
+      - name: 📤 Upload Kernel to Telegram
+        if: needs.build.result == 'success'
+        run: |
+          ZIP_FILE="$(ls kernel-zip/*.zip | head -1)"
+          SHA256="$(sha256sum "$ZIP_FILE" | cut -d' ' -f1)"
+          SIZE="$(du -h "$ZIP_FILE" | cut -f1)"
+
+          CAPTION="🔨 <b>TISSOT NON-TREBLE KERNEL Android 14</b>
+          ━━━━━━━━━━━━━━━━━━━━
+          <b>Branch:</b> ${GITHUB_REF_NAME}
+          <b>Build:</b> #${BUILD_TIME}
+          <b>Run:</b> #${GITHUB_RUN_NUMBER}
+          <b>Size:</b> ${SIZE}
+          <b>SHA256:</b> <code>${SHA256}</code>
+          ━━━━━━━━━━━━━━━━━━━━
+          ✅ Build completed successfully."
+
+          curl -fsS -X POST "https://api.telegram.org/bot${TG_BOT_TOKEN}/sendDocument" \
+            -F "chat_id=${TG_CHAT_ID}" \
+            -F "parse_mode=HTML" \
+            -F "caption=${CAPTION}" \
+            -F "document=@${ZIP_FILE}"
+
+      - name: ❌ Notify Build Failed
+        if: needs.build.result != 'success'
+        run: |
+          TEXT="🔨 <b>TISSOT KERNEL</b>
+          ━━━━━━━━━━━━━━━━━━━━
+          <b>Branch:</b> ${GITHUB_REF_NAME}
+          <b>Run:</b> #${GITHUB_RUN_NUMBER}
+          <b>Status:</b> ${{ needs.build.result }}
+          ━━━━━━━━━━━━━━━━━━━━
+          ❌ Build failed.
+          ${RUN_URL}"
+
+          curl -fsS -X POST "https://api.telegram.org/bot${TG_BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TG_CHAT_ID}" \
+            --data-urlencode "parse_mode=HTML" \
+            --data-urlencode "disable_web_page_preview=true" \
+            --data-urlencode "text=${TEXT}"
+
+      - name: 📊 Final Status
+        if: always()
+        run: |
+          echo "TISSOT NON-TREBLE KERNEL FINAL STATUS"
+          echo "Build : ${{ needs.build.result }}"
