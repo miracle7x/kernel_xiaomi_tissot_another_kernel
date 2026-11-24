@@ -3,10 +3,10 @@ name: Build Kernel
 on:
   push:
     branches:
-      - NON-perf
+      - Treble-perf
   pull_request:
     branches:
-      - NON-perf
+      - Treble-perf
   workflow_dispatch:
 
 permissions:
