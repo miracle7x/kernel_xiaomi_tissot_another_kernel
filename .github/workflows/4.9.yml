@@ -32,10 +32,15 @@ jobs:
         echo "== driver =="; ls drivers/kernelsu | head
         grep -n "kernelsu" drivers/Makefile drivers/Kconfig
 
+    - name: Check SuSFS
+      run: |
+        ls fs/susfs.c include/linux/susfs*.h
+        grep -n susfs fs/Makefile
+        grep -rn "susfs" fs/stat.c fs/readdir.c fs/proc/task_mmu.c fs/proc/cmdline.c | head
+
     - name: Build
       run: |
         export ARCH=arm64
-        # clang diletakkan di belakang agar 'as' GNU dari sistem dipakai, bukan clang/bin/as
         export PATH="/usr/bin:${PWD}/clang/bin:${PATH}"
         export KBUILD_BUILD_USER=MDonip
         export KBUILD_BUILD_HOST=mhddonip
@@ -47,16 +52,18 @@ jobs:
 
         make O=out tissot_defconfig
 
-        # vdso32 tidak dibutuhkan di tissot dan memicu error assembler
         scripts/config --file out/.config -d COMPAT_VDSO
         make O=out olddefconfig
         grep -E "COMPAT_VDSO|CONFIG_KSU" out/.config || true
 
         make -j$(nproc --all) O=out CC=clang LD=ld.lld \
              CROSS_COMPILE=$CROSS_COMPILE CROSS_COMPILE_ARM32=$CROSS_COMPILE_ARM32 \
-             CLANG_TRIPLE=$CLANG_TRIPLE
+             CLANG_TRIPLE=$CLANG_TRIPLE 2>&1 | tee build.log || true
+        grep -nE "error:|undefined (reference|symbol)|ld.lld:|\*\*\* \[" build.log | head -30
+        test -f out/arch/arm64/boot/Image.gz-dtb
 
         mv out/.config out/tissot_defconfig.txt
+        make O=out tissot_defconfig
 
     - name: Upload defconfig
       uses: actions/upload-artifact@v5
