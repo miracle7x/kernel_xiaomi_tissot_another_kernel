@@ -27,7 +27,7 @@ jobs:
 
       - name: "Inspect KSU/SUSFS in source"
         run: |
-          echo "== vince configs =="; ls arch/arm64/configs | grep -i tissot || true
+          echo "== tissot configs =="; ls arch/arm64/configs | grep -i tissot || true
           echo "== kernelsu dirs =="; ls -d drivers/kernelsu drivers/kernelsu* KernelSU* 2>/dev/null || true
           echo "== ksu/susfs files =="; grep -rIl -E "ksu_|susfs" --include=*.c --include=*.h --include=Makefile --include=Kconfig . | head -60 || true
           echo "== kernel version =="; head -5 Makefile
