@@ -40,8 +40,8 @@ grep -q 'drivers/kernelsu/Kconfig' drivers/Kconfig || \
 
 D="$DEFCONFIG"
 [ -f "$D.txt" ] && mv "$D.txt" "$D"
-sed -i '/CONFIG_KSU\'/CONFIG_KSU_SUSFS\'|CONFIG_KPM/d' "$D"
-printf 'CONFIG_KSU=y\nCONFIG_KSU_SUSFS=y\nCONFIG_KSU_MANUAL_HOOK=y\n' >> "$D"
+sed -i '/CONFIG_KSU\'|CONFIG_KPM/d' "$D"
+printf 'CONFIG_KSU=y\nCONFIG_KSU_MANUAL_HOOK=y\n' >> "$D"
 sed -i 's/depends on DEBUG_KERNEL && KALLSYMS$/depends on KALLSYMS/' init/Kconfig
 
 python3 - <<'PY'
