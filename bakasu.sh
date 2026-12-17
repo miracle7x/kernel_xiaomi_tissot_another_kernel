@@ -11,7 +11,7 @@ grep -q 'kernelsu/' drivers/Makefile || echo 'obj-$(CONFIG_KSU) += kernelsu/' >>
 grep -q 'drivers/kernelsu/Kconfig' drivers/Kconfig || \
   sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
 
-D=arch/arm64/configs/vince_defconfig
+D=arch/arm64/configs/tissot_defconfig
 [ -f "$D.txt" ] && mv "$D.txt" "$D"
 sed -i '/CONFIG_KSU\|CONFIG_KPM/d' "$D"
 printf 'CONFIG_KSU=y\nCONFIG_KSU_MANUAL_HOOK=y\n' >> "$D"
