@@ -1,0 +1,78 @@
+name: pearl tissot bakasu+susfs
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout Source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Add BakaSU
+        run: bash bakasu.sh
+
+      - name: Install Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential flex gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi libssl-dev libelf-dev libyaml-dev make python3 zip wget git
+
+      - name: Set up Clang (Using Proton-Clang)
+        run: |
+          git clone --depth=1 https://github.com/kdrag0n/proton-clang.git clang
+          echo "$GITHUB_WORKSPACE/clang/bin" >> $GITHUB_PATH
+
+      - name: "Inspect KSU/SUSFS in source"
+        run: |
+          echo "== vince configs =="; ls arch/arm64/configs | grep -i vince || true
+          echo "== kernelsu dirs =="; ls -d drivers/kernelsu drivers/kernelsu* KernelSU* 2>/dev/null || true
+          echo "== ksu/susfs files =="; grep -rIl -E "ksu_|susfs" --include=*.c --include=*.h --include=Makefile --include=Kconfig . | head -60 || true
+          echo "== kernel version =="; head -5 Makefile
+
+      - name: "Apply SUSFS patch (4.9)"
+        run: |
+           set -euo pipefail
+           git apply --verbose "$GITHUB_WORKSPACE/patches/susfs-vince-4.9.patch"
+           test -f fs/susfs.c
+
+
+      - name: Fix module.c
+        run: |
+          sed -i 's/\bmodule_assert_mutex();/lockdep_assert_held(\&module_mutex);/' kernel/module.c
+
+      - name: Build Kernel
+        run: |
+          export ARCH=arm64 SUBARCH=arm64
+          export KBUILD_BUILD_USER=root
+          export KBUILD_BUILD_HOST=build
+          FLAGS="O=out CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip HOSTCC=clang HOSTCXX=clang++ HOSTLD=ld.lld HOSTLDFLAGS=-fuse-ld=lld CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- KCFLAGS=-Wno-unknown-warning-option"
+
+          make $FLAGS tissot_defconfig
+          make -j$(nproc --all) $FLAGS
+
+      - name: Fetch AnyKernel3
+        run: |
+          ANYKERNEL_REPO="https://github.com/biarindeh/Anykernel3.git"
+          ANYKERNEL_BRANCH="vince"
+          ANYKERNEL="AnyKernel3"
+          KERN_IMG="out/arch/arm64/boot/Image.gz-dtb"
+
+          rm -rf "${ANYKERNEL}"
+          git clone "${ANYKERNEL_REPO}" -b "${ANYKERNEL_BRANCH}" "${ANYKERNEL}"
+
+          if [ -f "${KERN_IMG}" ]; then
+              cp "${KERN_IMG}" "${ANYKERNEL}"/Image.gz-dtb
+              echo "--> Sukses menyalin Image.gz-dtb ke folder AnyKernel3!"
+          else
+              echo "--> ERROR: Berkas ${KERN_IMG} tidak ditemukan! Proses compile kemungkinan gagal."
+              exit 1
+          fi
+
+      - name: Upload Kernel
+        uses: actions/upload-artifact@v5
+        with:
+          name: pearl-tissot-4.9-bakasu-${{ env.BUILD_TIME }}
+          path: AnyKernel3/*
