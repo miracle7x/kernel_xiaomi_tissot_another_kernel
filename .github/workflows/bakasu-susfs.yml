@@ -12,6 +12,24 @@ jobs:
         with:
           fetch-depth: 1
 
+      - name: Apply SUSFS Patch 4.9
+        run: |
+          PATCH="patches/susfs-tissot-4.9.patch"
+          if [ ! -f "$PATCH" ]; then
+            echo "ERROR: $PATCH tidak ditemukan di root repo"; exit 1
+          fi
+          if git apply --check "$PATCH"; then
+            git apply "$PATCH"
+            echo "--> SUSFS patch diterapkan dengan git apply"
+          else
+            echo "--> git apply --check gagal, coba patch -p1 --forward"
+            patch -p1 --forward --no-backup-if-mismatch < "$PATCH" || {
+              echo "ERROR: patch gagal, cek file .rej:"
+              find . -name "*.rej" | head -20
+              exit 1
+            }
+          fi
+
       - name: Add BakaSU
         run: bash bakasu_susfs.sh
 
