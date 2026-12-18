@@ -52,6 +52,13 @@ jobs:
           sed -i -E 's/\bfile_write_and_wait_range\(([^,]+),/filemap_write_and_wait_range(\1->f_mapping,/g' fs/nomount/nomount.c
           grep -n "write_and_wait_range" fs/nomount/nomount.c
 
+      - name: Disable SUSFS symbol hide (kallsyms 4.9)
+        run: |
+          sed -i '/CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS/d' out/.config 2>/dev/null || true
+          sed -i '/CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS/d' arch/arm64/configs/tissot_defconfig
+          echo "# CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS is not set" >> arch/arm64/configs/tissot_defconfig
+          grep -rn "SYMBOLS" arch/arm64/configs/tissot_defconfig
+
       - name: Build Kernel
         run: |
           export ARCH=arm64 SUBARCH=arm64
