@@ -1,0 +1,35 @@
+name: Inspect hook context
+
+on:
+  workflow_dispatch:
+
+jobs:
+  inspect:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout kernel source
+        uses: actions/checkout@v4
+
+      - name: Dump context
+        run: |
+          {
+            echo "### commit: $(git rev-parse --short HEAD)  branch: $(git rev-parse --abbrev-ref HEAD)"
+            echo
+            echo "### grep do_execve fs/exec.c"
+            grep -n "do_execve" fs/exec.c | head
+            echo
+            echo "### do_execveat_common (cat -A)"
+            sed -n '/do_execveat_common(int fd/,/IS_ERR(filename)/p' fs/exec.c | cat -A
+            echo
+            echo "### faccessat (cat -A)"
+            sed -n '/SYSCALL_DEFINE3(faccessat/,/prepare_creds/p' fs/open.c | cat -A
+            echo
+            echo "### vfs_fstatat (cat -A)"
+            sed -n '/^int vfs_fstatat/,/goto out/p' fs/stat.c | cat -A
+          } 2>&1 | tee hook-context.txt
+
+      - name: Upload output
+        uses: actions/upload-artifact@v4
+        with:
+          name: hook-context
+          path: hook-context.txt
