@@ -47,6 +47,11 @@ jobs:
         run: |
           sed -i 's/\bmodule_assert_mutex();/lockdep_assert_held(\&module_mutex);/' kernel/module.c
 
+      - name: Fix NoMount for kernel 4.9
+        run: |
+          sed -i -E 's/\bfile_write_and_wait_range\(([^,]+),/filemap_write_and_wait_range(\1->f_mapping,/g' fs/nomount/nomount.c
+          grep -n "write_and_wait_range" fs/nomount/nomount.c
+
       - name: Build Kernel
         run: |
           export ARCH=arm64 SUBARCH=arm64
