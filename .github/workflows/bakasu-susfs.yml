@@ -47,23 +47,6 @@ jobs:
         run: |
           sed -i 's/\bmodule_assert_mutex();/lockdep_assert_held(\&module_mutex);/' kernel/module.c
 
-      - name: Add ksu_handle_setresuid hook
-        run: |
-          python3 - <<'EOF'
-          p = "kernel/sys.c"
-          s = open(p).read()
-          if "ksu_handle_setresuid" not in s:
-              decl = "#ifdef CONFIG_KSU_SUSFS\nextern int ksu_handle_setresuid(uid_t ruid, uid_t euid, uid_t suid);\n#endif\n\n"
-              s = s.replace("SYSCALL_DEFINE3(setresuid,", decl + "SYSCALL_DEFINE3(setresuid,", 1)
-              i = s.index("SYSCALL_DEFINE3(setresuid,")
-              j = s.index("\tnew = prepare_creds();", i)
-              hook = ("#ifdef CONFIG_KSU_SUSFS\n\tif (ksu_handle_setresuid(ruid, euid, suid))\n"
-                     "\t\tpr_info(\"Something wrong with ksu_handle_setresuid()\\n\");\n#endif\n")
-              s = s[:j] + hook + s[j:]
-              open(p, "w").write(s)
-          EOF
-          grep -n "ksu_handle_setresuid" kernel/sys.c
-
       - name: Build Kernel
         run: |
           export ARCH=arm64 SUBARCH=arm64
