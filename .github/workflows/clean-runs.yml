@@ -1,0 +1,26 @@
+name: Cleanup Failed Runs
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Hapus semua run yang gagal
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          ids=$(gh api --paginate "repos/$REPO/actions/runs?status=failure&per_page=100" --jq '.workflow_runs[].id')
+          total=0
+          for id in $ids; do
+            gh api -X DELETE "repos/$REPO/actions/runs/$id" >/dev/null && echo "dihapus: $id"
+            total=$((total + 1))
+          done
+          echo "Total dihapus: $total"
