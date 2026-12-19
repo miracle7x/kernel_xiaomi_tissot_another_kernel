@@ -2,9 +2,6 @@
 # Pasang BakaSU (manual hook) + NoMount ke kernel 4.9. Jalankan dari root source kernel.
 set -e
 
-NOMOUNT_URL=${NOMOUNT_URL:-https://raw.githubusercontent.com/maxsteeel/nomount/dev/setup.sh}
-NOMOUNT_ARG=${NOMOUNT_ARG:-master}
-
 [ -d KernelSU ] || git clone https://github.com/Baka-SU/BakaSU KernelSU
 [ -e drivers/kernelsu ] || ln -s ../KernelSU/kernel drivers/kernelsu
 grep -q 'kernelsu/' drivers/Makefile || echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
@@ -119,63 +116,3 @@ if "ksu_handle_sys_reboot" not in open(f).read():
 
 print("Hook BakaSU terpasang")
 PY
-
-# ---------- NoMount ----------
-if ! grep -qi nomount fs/Makefile 2>/dev/null; then
-  NM_BASE=https://raw.githubusercontent.com/maxsteeel/NoMount
-  NM_OK=0
-  for u in "$NOMOUNT_URL" \
-           "$NM_BASE/dev/kernel/setup.sh" "$NM_BASE/dev/setup.sh" \
-           "$NM_BASE/master/kernel/setup.sh" "$NM_BASE/master/setup.sh"; do
-    [ -n "$u" ] || continue
-    if curl -fsSL "$u" -o /tmp/nomount_setup.sh 2>/dev/null; then
-      echo "NoMount setup: $u"
-      bash /tmp/nomount_setup.sh "$NOMOUNT_ARG"
-      NM_OK=1
-      break
-    fi
-  done
-  [ "$NM_OK" = 1 ] || { echo "GAGAL: setup.sh NoMount tidak ketemu (404). Set NOMOUNT_URL ke URL yang benar."; exit 1; }
-fi
-grep -q '^CONFIG_NOMOUNT=' "$D" || echo 'CONFIG_NOMOUNT=y' >> "$D"
-
-# ---------- Compat NoMount untuk kernel 4.9 ----------
-# file_write_and_wait_range() baru ada di 4.19+; di 4.9 padanannya
-# filemap_write_and_wait_range(file->f_mapping, ...). Shim disisipkan per file
-# di fs/nomount/ yang memakainya (idempotent).
-python3 - <<'PY'
-import glob, re
-
-MARK = "/* nomount-compat-4.9 */"
-SHIM = (
-    MARK + "\n"
-    "#include <linux/version.h>\n"
-    "#include <linux/fs.h>\n"
-    "#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 19, 0)\n"
-    "static inline int file_write_and_wait_range(struct file *file,\n"
-    "\t\t\t\t\t    loff_t lstart, loff_t lend)\n"
-    "{\n"
-    "\treturn filemap_write_and_wait_range(file->f_mapping, lstart, lend);\n"
-    "}\n"
-    "#endif\n"
-)
-
-done = 0
-for path in glob.glob("fs/nomount/**/*.c", recursive=True) + glob.glob("fs/nomount*.c"):
-    s = open(path).read()
-    if "file_write_and_wait_range" not in s or MARK in s:
-        continue
-    incs = list(re.finditer(r'^#include .*\n', s, re.M))
-    if not incs:
-        raise SystemExit(f"GAGAL compat {path}: tidak ada #include")
-    pos = incs[-1].end()
-    s = s[:pos] + SHIM + s[pos:]
-    open(path, "w").write(s)
-    print(f"Compat file_write_and_wait_range dipasang: {path}")
-    done += 1
-
-if not done:
-    print("Compat NoMount: tidak ada yang perlu dipatch (sudah ada / tidak dipakai)")
-PY
-
-echo "Selesai: BakaSU + manual hook + NoMount"
