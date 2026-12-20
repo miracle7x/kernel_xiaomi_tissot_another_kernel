@@ -13,7 +13,7 @@ jobs:
           fetch-depth: 1
 
       - name: Add BakaSU
-        run: bash fixnomount.sh
+        run: bash susfs-v1.sh
 
       - name: Install Dependencies
         run: |
