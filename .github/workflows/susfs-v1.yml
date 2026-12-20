@@ -66,3 +66,20 @@ jobs:
         with:
           name: pearl-tissot-4.9-bakasu-${{ env.BUILD_TIME }}
           path: AnyKernel3/*
+
+      - name: Collect Build Log
+        if: always()
+        run: |
+          cp out/.config logs/kernel.config 2>/dev/null || true
+          grep -nE "error|undefined reference|Error [0-9]" logs/04-build.log > logs/errors-only.log 2>/dev/null || true
+          tar -czf build-logs.tar.gz logs
+
+      - name: Upload Build Log
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: build-log-${{ env.BUILD_TIME }}
+          path: |
+            logs/
+            build-logs.tar.gz
+          if-no-files-found: warn
