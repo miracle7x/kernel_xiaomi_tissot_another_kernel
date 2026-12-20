@@ -1,4 +1,4 @@
-name: pearl tissot BakaSU (Fix Nomount)
+name: pearl tissot BakaSU-SuSFS+NoMount
 
 on:
   workflow_dispatch:
