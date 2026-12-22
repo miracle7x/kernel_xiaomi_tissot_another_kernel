@@ -1,0 +1,58 @@
+name: Cherry Pick
+
+on:
+  workflow_dispatch:
+    inputs:
+      commits:
+        description: "SHA lengkap (40 karakter), pisahkan dengan spasi, urut dari yang terlama"
+        required: true
+        default: "2e119fbd514920eea753fa598eb2e086b6fc785d"
+      target_branch:
+        description: "Branch tujuan"
+        required: true
+      source_repo:
+        description: "Repo asal commit (owner/repo)"
+        required: true
+        default: "RanggaWbp/android_kernel_xiaomi_msm8953"
+
+permissions:
+  contents: write
+
+jobs:
+  cherry-pick:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout branch tujuan
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.target_branch }}
+
+      - name: Cherry-pick dan push
+        env:
+          COMMITS: ${{ inputs.commits }}
+          TARGET: ${{ inputs.target_branch }}
+          SOURCE: ${{ inputs.source_repo }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git remote add source "https://github.com/${SOURCE}.git"
+          # depth=2: cukup commit dan parent-nya, tidak perlu clone seluruh history kernel
+          git fetch --no-tags --depth=2 source $COMMITS
+
+          for sha in $COMMITS; do
+            opts="-x"
+            # merge commit butuh -m 1
+            if [ "$(git cat-file -p "$sha" | grep -c '^parent ')" -gt 1 ]; then
+              opts="$opts -m 1"
+            fi
+
+            if ! git cherry-pick $opts "$sha"; then
+              echo "::error::Cherry-pick $sha gagal. File yang konflik:"
+              git diff --name-only --diff-filter=U
+              git cherry-pick --abort || true
+              exit 1
+            fi
+          done
+
+          git push origin "HEAD:refs/heads/${TARGET}"
