@@ -12,9 +12,6 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Add BakaSU
-        run: bash fixnomount.sh
-
       - name: Install Dependencies
         run: |
           sudo apt-get update
