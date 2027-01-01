@@ -22,11 +22,7 @@ jobs:
 
     - name: Fetch Toolchains (AOSP Clang)
       run: |
-            mkdir -p clang
-            curl -LS "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r547379.tar.gz" -o clang.tar.gz
-            tar -C clang/ -xf clang.tar.gz
-            rm clang.tar.gz
-            clang/bin/clang --version | head -n1
+            mkdir -p clang && curl -LS https://github.com/ZyCromerZ/Clang/releases/download/18.0.0git-20240124-release/Clang-18.0.0git-20240124.tar.gz -o clang.tar.gz && tar -C clang/ -xf clang.tar.gz && rm clang.tar.gz
 
     - name: "Inspect KSU/SUSFS in source"
       run: |
