@@ -34,7 +34,7 @@ jobs:
     - name: "Apply SUSFS patch (4.9)"
       run: |
         set -euo pipefail
-        git apply --verbose "$GITHUB_WORKSPACE/patches/susfs-vince-4.9.patch"
+        git apply --verbose "$GITHUB_WORKSPACE/patches/susfs-tissot-4.9.patch"
         test -f fs/susfs.c
 
     - name: Fetch KernelSU-SuSFS
