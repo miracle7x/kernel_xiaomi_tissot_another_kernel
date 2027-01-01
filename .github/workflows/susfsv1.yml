@@ -56,7 +56,7 @@ jobs:
         export ARCH=arm64
         export PATH="${PWD}/clang/bin:${PATH}"
         {
-          make O=out vince_defconfig
+          make O=out tissot_defconfig
           export KBUILD_BUILD_USER=cappuccino
           export KBUILD_BUILD_HOST=build
           export KBUILD_COMPILER_STRING="$(${PWD}/clang/bin/clang --version | head -n1)"
