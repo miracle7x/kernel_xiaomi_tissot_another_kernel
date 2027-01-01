@@ -110,3 +110,21 @@ jobs:
           -F chat_id="${TG_CHAT_ID}" \
           -F document=@"${ZIP_NAME}" \
           -F caption="${CAPTION}"
+
+    - name: Kumpulkan log error
+      if: failure()
+      run: |
+        mkdir -p logs
+        grep -H -n -B3 -A3 -E "error:|Error [0-9]+|undefined (symbol|reference)|\*\*\*|patch failed|does not apply|curl: \(" logs/*.log > logs/error.log || true
+        if [ ! -s logs/error.log ]; then
+          echo "Tidak ada pola error yang cocok, cek log step di GitHub Actions." > logs/error.log
+        fi
+        echo "===== RINGKASAN ERROR ====="
+        head -n 100 logs/error.log
+
+    - name: Upload log error
+      if: failure()
+      uses: actions/upload-artifact@v5
+      with:
+        name: logs-${{ env.BUILD_TIME }}
+        path: logs/
