@@ -1,0 +1,161 @@
+name: build nontreble kernel KSU + SuSFS 
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+    - name: Checkout Code
+      uses: actions/checkout@v5
+
+    - name: Prepare timezone
+      run: |
+        echo "BUILD_TIME=$(TZ=America/Los_Angeles date "+%d%m%Y-%H%M")" >> $GITHUB_ENV
+        sudo rm /etc/localtime
+        sudo ln -s /usr/share/zoneinfo/America/Los_Angeles /etc/localtime
+        mkdir -p "$GITHUB_WORKSPACE/logs"
+
+    - name: Install Dependencies
+      run: |
+        exec > >(tee -a "$GITHUB_WORKSPACE/logs/deps.log") 2>&1
+        sudo apt update -y
+        sudo apt install bc cpio flex bison aptitude git python-is-python3 tar perl wget curl lz4 zip -y
+        sudo aptitude install libssl-dev -y
+
+    - name: Fetch Toolchains (AOSP Clang)
+      run: |
+        exec > >(tee -a "$GITHUB_WORKSPACE/logs/toolchain.log") 2>&1
+        mkdir -p clang && curl -LS https://github.com/ZyCromerZ/Clang/releases/download/18.0.0git-20240124-release/Clang-18.0.0git-20240124.tar.gz -o clang.tar.gz && tar -C clang/ -xf clang.tar.gz && rm clang.tar.gz
+
+    - name: "Inspect KSU/SUSFS in source"
+      run: |
+        exec > >(tee -a "$GITHUB_WORKSPACE/logs/inspect.log") 2>&1
+        echo "== vince configs =="; ls arch/arm64/configs | grep -i vince || true
+        echo "== kernelsu dirs =="; ls -d drivers/kernelsu drivers/kernelsu* KernelSU* 2>/dev/null || true
+        echo "== ksu/susfs files =="; grep -rIl -E "ksu_|susfs" --include=*.c --include=*.h --include=Makefile --include=Kconfig . | head -60 || true
+        echo "== kernel version =="; head -5 Makefile
+
+    - name: "Apply SUSFS patch (4.9)"
+      run: |
+        set -euo pipefail
+        git apply --reject --verbose "$GITHUB_WORKSPACE/patches/susfs-tissot-4.9.patch" 2>&1 | tee logs/patch.log || true
+        python3 "$GITHUB_WORKSPACE/patches/apply_susfs.py" 2>&1 | tee -a logs/patch.log
+        test -f fs/susfs.c
+
+    - name: Fetch KernelSU-SuSFS
+      run: |
+        set -eo pipefail
+        {
+          curl -LSsf "https://raw.githubusercontent.com/MasMasBertelur/KernelSU/refs/heads/main/kernel/setup.sh" | bash -s main
+          curl -LSsf "https://raw.githubusercontent.com/maxsteeel/nomount/refs/heads/dev/kernel/setup.sh" | bash -s master
+        } 2>&1 | tee logs/ksu.log
+
+    - name: Build
+      run: |
+        set -eo pipefail
+        export ARCH=arm64
+        export PATH="${PWD}/clang/bin:${PATH}"
+        {
+          make O=out vince_defconfig
+          export KBUILD_BUILD_USER=cappuccino
+          export KBUILD_BUILD_HOST=build
+          export KBUILD_COMPILER_STRING="$(${PWD}/clang/bin/clang --version | head -n1)"
+          export LLVM=1
+          export LLVM_IAS=1
+          export CLANG_TRIPLE=aarch64-linux-gnu-
+          make O=out tissot_defconfig
+          make -j$(nproc --all) O=out CC=clang LD=ld.lld \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi-
+        } 2>&1 | tee logs/build.log
+        cp out/.config out/tissot_defconfig.txt
+
+    - name: Upload defconfig
+      uses: actions/upload-artifact@v5
+      with:
+        name: defconfig-${{ env.BUILD_TIME }}
+        path: out/tissot_defconfig.txt
+
+    - name: Fetch AnyKernel3
+      run: |
+        exec > >(tee -a "$GITHUB_WORKSPACE/logs/anykernel.log") 2>&1
+        ANYKERNEL_REPO="https://github.com/biarindeh/Anykernel3.git"
+        ANYKERNEL_BRANCH="vince"
+        ANYKERNEL="AnyKernel3"
+        KERN_IMG="out/arch/arm64/boot/Image.gz-dtb"
+
+        rm -rf "${ANYKERNEL}"
+        git clone "${ANYKERNEL_REPO}" -b "${ANYKERNEL_BRANCH}" "${ANYKERNEL}"
+
+        if [ -f "${KERN_IMG}" ]; then
+            cp "${KERN_IMG}" "${ANYKERNEL}"/Image.gz-dtb
+            echo "--> Sukses menyalin Image.gz-dtb ke folder AnyKernel3!"
+        else
+            echo "--> ERROR: Berkas ${KERN_IMG} tidak ditemukan! Proses compile kemungkinan gagal."
+            exit 1
+        fi
+
+    - name: Zip Kernel
+      run: |
+        exec > >(tee -a "$GITHUB_WORKSPACE/logs/zip.log") 2>&1
+        cd AnyKernel3
+        ZIP_NAME="pearl-kernel-tissot-4.9-ksu-susfs--${BUILD_TIME}.zip"
+        zip -r9 "../${ZIP_NAME}" ./* -x .git README.md "*placeholder"
+        echo "ZIP_NAME=${ZIP_NAME}" >> $GITHUB_ENV
+
+    - name: Upload Kernel
+      uses: actions/upload-artifact@v5
+      with:
+        name: pearl-kernel-tissot-4.9-ksunext-susfs-${{ env.BUILD_TIME }}
+        path: AnyKernel3/*
+
+    - name: Upload to Telegram
+      env:
+        TG_TOKEN: ${{ secrets.TG_TOKEN }}
+        TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+      run: |
+        CAPTION="✅ Build kernel vince selesai
+        Waktu: ${BUILD_TIME} WIB
+        Clang: $(clang/bin/clang --version | head -n1)
+        Defconfig: vince_defconfig"
+
+        curl -s -X POST "https://api.telegram.org/bot${TG_TOKEN}/sendDocument" \
+          -F chat_id="${TG_CHAT_ID}" \
+          -F document=@"${ZIP_NAME}" \
+          -F caption="${CAPTION}"
+
+    - name: Kumpulkan log error
+      if: failure()
+      run: |
+        mkdir -p logs
+        grep -H -n -B3 -A3 -E "error:|Error [0-9]+|undefined (symbol|reference)|\*\*\*|patch failed|does not apply|curl: \(|^E: |fatal:|tar:|gzip:" logs/*.log > logs/error.log || true
+        if [ ! -s logs/error.log ]; then
+          echo "Tidak ada pola error yang cocok, cek log step di GitHub Actions." > logs/error.log
+        fi
+        mkdir -p logs/src
+        cp --parents fs/proc/cmdline.c fs/readdir.c scripts/kallsyms.c patches/susfs-tissot-4.9.patch logs/src/ || true
+        echo "===== RINGKASAN ERROR ====="
+        head -n 100 logs/error.log
+
+    - name: Upload log error
+      if: failure()
+      uses: actions/upload-artifact@v5
+      with:
+        name: logs-${{ env.BUILD_TIME }}
+        path: logs/
+
+    - name: Kirim log error ke Telegram
+      if: failure()
+      env:
+        TG_TOKEN: ${{ secrets.TG_TOKEN }}
+        TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+      run: |
+        RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+        for FILE in logs/error.log logs/build.log; do
+          [ -s "$FILE" ] || continue
+          curl -s -X POST "https://api.telegram.org/bot${TG_TOKEN}/sendDocument" \
+            -F chat_id="${TG_CHAT_ID}" \
+            -F document=@"${FILE}" \
+            -F caption="❌ Build kernel tissot gagal (${BUILD_TIME})
+        ${RUN_URL}"
+        done
